@@ -143,11 +143,13 @@ function releaseInfo() {
   if (!record(value)) throw new CliError(`${file} is not a release record; rerun the published install line`);
   return value;
 }
-// Installed: beside genesis.mjs. Source checkout: the assembled artifact one directory up.
+// Installed: beside genesis.mjs. Source checkout: the artifact setup/assemble.py writes one directory up.
 function setupScript() {
   for (const candidate of [path.join(here, 'agent-auth-setup.sh'), path.join(here, '..', 'agent-auth-setup.sh')]) {
     if (fs.existsSync(candidate)) return candidate;
   }
+  const assembler = path.join(here, '..', 'setup', 'assemble.py');
+  if (fs.existsSync(assembler)) throw new CliError(`agent-auth-setup.sh is not assembled in this checkout; run python3 ${assembler}`);
   throw new CliError('agent-auth-setup.sh is missing beside genesis.mjs; run genesis update');
 }
 
