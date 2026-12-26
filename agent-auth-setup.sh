@@ -1049,8 +1049,12 @@ native_prepare() {
 native_validate_client() {
   require_native_tools
   native_client "${validation_home}" "${scratch_dir}/version.stdout" "${scratch_dir}/version.stderr" --version
-  "${node_bin}" "${scratch_dir}/native/check.cjs" version "${harness}" "${scratch_dir}/version.stdout"
+  # Claude's minimum depends on the models selected in the staged settings.
+  if [[ "${harness}" != claude-code ]]; then native_check_version; fi
   if [[ "${harness}" == codex ]]; then yq_bin="$(resolve_yq)"; fi
+}
+native_check_version() {
+  "${node_bin}" "${scratch_dir}/native/check.cjs" version "${harness}" "${scratch_dir}/version.stdout" "$@"
 }
 native_client() {
   local home="$1" stdout="$2" stderr="$3"
@@ -2010,6 +2014,7 @@ claude_code_stage() {
   stage_config "${config_target}"
   "${node_bin}" "${scratch_dir}/native/claude-code.cjs" settings "${source_config}" "${staged_config}" \
     "${scratch_dir}/native-catalog.json" "${gateway_url}" "${cat_bin}" "${token_file}" "${requested_model}"
+  native_check_version "${staged_config}"
   native_schema "${staged_config}" strict
   # Claude has no supported offline config-validation command. Its exact staged
   # JSON is validated against the bundled schema; help or -p would not prove it.
@@ -2449,20 +2454,38 @@ AGENT_AUTH_3E314562121AA341A6CD
 const fs = require('node:fs');
 const { isDeepStrictEqual } = require('node:util');
 const { load, save } = require('./config-io.cjs');
+
+// Setup writes exact primary and background IDs. Retained subagent and
+// fallback choices may instead name an alias pinned in the same settings.
+function usesOpus56({ model, env, fallbackModel }) {
+  const pinned = id => typeof id === 'string' && /^claude-opus-5-6(?:\[1m\])?$/i.test(id);
+  const selected = id => {
+    if (typeof id !== 'string') return false;
+    const alias = id.toLowerCase().replace(/\[1m\]$/, '');
+    if (alias === 'opusplan') return pinned(env.ANTHROPIC_DEFAULT_OPUS_MODEL) || pinned(env.ANTHROPIC_DEFAULT_SONNET_MODEL);
+    if (alias === 'best') return pinned(env.ANTHROPIC_DEFAULT_OPUS_MODEL);
+    return pinned(id) || (['opus', 'sonnet', 'fable', 'haiku'].includes(alias)
+      && pinned(env[`ANTHROPIC_DEFAULT_${alias.toUpperCase()}_MODEL`]));
+  };
+  return pinned(model) || pinned(env.ANTHROPIC_DEFAULT_HAIKU_MODEL) || selected(env.CLAUDE_CODE_SUBAGENT_MODEL)
+    || (Array.isArray(fallbackModel) && fallbackModel.some(selected));
+}
 try {
   const [action, ...args] = process.argv.slice(2);
   if (action === 'version') {
-    const [harness, output] = args;
+    const [harness, output, settings] = args;
     const text = fs.readFileSync(output, 'utf8');
     const found = text.match(/(?:^|\s)(\d+)\.(\d+)\.(\d+)(?:\s|$|[-+])/);
+    const opus56 = harness === 'claude-code' && usesOpus56(load(settings, true));
     // agy 1.5.13: the release whose --settings session overlay and Gemini API
     // wire (GEMINI_API_KEY, GOOGLE_GEMINI_BASE_URL) were verified.
-    const required = { 'claude-code': [2, 1, 258], codex: [0, 172, 0], opencode: [1, 18, 29], pi: [0, 85, 1], agy: [1, 5, 13] }[harness];
+    const required = { 'claude-code': opus56 ? [2, 1, 354] : [2, 1, 258], codex: [0, 172, 0], opencode: [1, 18, 29], pi: [0, 85, 1], agy: [1, 5, 13] }[harness];
     if (!found || !required) throw new Error('could not identify the installed client version');
     const actual = found.slice(1, 4).map(Number);
     let compared = 0;
     for (let index = 0; index < 3 && compared === 0; index++) compared = Math.sign(actual[index] - required[index]);
     if (compared < 0) {
+      if (opus56) throw new Error(`Claude Opus 5.6 requires Claude Code ${required.join('.')} or newer; run claude update, then rerun Genesis setup`);
       const upgrade = harness === 'codex' ? '; update with npm install -g @openai/codex@latest, then rerun Genesis setup' : '';
       throw new Error(`${harness} ${required.join('.')} or newer is required${upgrade}`);
     }
@@ -2854,6 +2877,7 @@ function model(card, provider) {
   if (efforts.length && THINKING_MODES.includes(card.thinking.mode)) {
     value.thinking = { mode: card.thinking.mode, efforts };
     if (EFFORTS.includes(card.thinking.defaultLevel)) value.thinking.defaultLevel = card.thinking.defaultLevel;
+    if (card.thinking.requiresEffort === true) value.thinking.requiresEffort = true;
   }
   // The Codex backend sets its own output ceiling; the generic codec must not send one.
   if (provider === 'openai-codex') value.omitMaxOutputTokens = true;

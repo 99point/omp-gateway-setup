@@ -572,13 +572,12 @@ async function secret(label, summaryLabel, validate = oneWord, cancellable = fal
     return result.value;
   }
 }
-async function confirm(question, defaultYes = false) {
+async function confirm(question) {
   for (;;) {
-    term(`${tint('36', '?')} ${question} ${tint('2', defaultYes ? '(Y/n)' : '(y/N)')} ${glyph.step} `);
+    term(`${tint('36', '?')} ${question} ${tint('2', '(y/N)')} ${glyph.step} `);
     const line = (await readLine(false)).trim().toLowerCase();
-    if (line === '') return defaultYes;
     if (['y', 'yes'].includes(line)) return true;
-    if (['n', 'no'].includes(line)) return false;
+    if (['', 'n', 'no'].includes(line)) return false;
     term(`${tint('33', '!')} answer y or n\n`);
   }
 }
@@ -1878,8 +1877,8 @@ async function applyEnvironment(session, flags, view = null) {
   if (view === null && screenOutput === null) header(session);
   if (!flags.overwrite) {
     if (!interactive()) throw usage(`apply needs --overwrite without a terminal; it replaces the gateway settings and keys of ${names}`);
-    if (!(await confirm(`Configure ${names} for ${label} (${session.endpoint})? Their gateway settings and keys are replaced`, true))) {
-      out('Left the clients alone; no user files changed.');
+    if (!(await confirm(`Replace gateway settings and keys for ${names} with ${label} (${session.endpoint})?`))) {
+      out('Kept the existing client settings and keys.');
       return false;
     }
   }
